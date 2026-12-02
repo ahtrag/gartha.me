@@ -273,9 +273,15 @@ export function startGame(
     walker.walk([at]);
   };
 
+  /** The walker is following a route from a tap or click (not from keys). */
+  let onRoute = false;
   const walkTo = (target: Key) => {
+    pendingKeys.length = 0;
     const route = board.path(walker.at, target);
-    if (route) walker.walk(route);
+    if (route) {
+      walker.walk(route);
+      onRoute = true;
+    }
   };
 
   /**
@@ -297,8 +303,11 @@ export function startGame(
       const route = board.path(walker.at, spot.from);
       if (route && (!best || route.length < best.length)) best = route;
     }
-    if (best) walker.walk(best);
-    else flashHint("There's no room to push it from here.");
+    if (best) {
+      pendingKeys.length = 0;
+      walker.walk(best);
+      onRoute = true;
+    } else flashHint("There's no room to push it from here.");
   };
 
   // --- input -----------------------------------------------------------
@@ -368,17 +377,36 @@ export function startGame(
   el.addEventListener("pointerup", onUp);
   el.addEventListener("pointermove", onMove);
 
-  const onKey = (ev: KeyboardEvent) => {
-    const dir = KEY_DIRS[ev.code];
-    if (!dir || !canPlay()) return;
-    ev.preventDefault();
-    if (walker.moving) return;
+  /** One step (or shove) in a grid direction from where the walker stands. */
+  const stepToward = (dir: [number, number]) => {
+    onRoute = false;
     const [x, z] = unkey(walker.at);
     const next = key(x + dir[0], z + dir[1]);
     const crate = board.crateAt(next);
     if (crate) tryPush(crate);
     else if (board.walkable(next)) walker.walk([next]);
     else walker.face(dir[0], dir[1]);
+  };
+  // Taps pressed mid-step wait here and play out as each step lands, so
+  // every tap is one step even when tapping faster than he walks. A held
+  // key's auto-repeat is never queued: it only steps when he's free, so he
+  // stops as soon as the key is let go instead of running on.
+  const pendingKeys: [number, number][] = [];
+  const onKey = (ev: KeyboardEvent) => {
+    const dir = KEY_DIRS[ev.code];
+    if (!dir || !canPlay()) return;
+    ev.preventDefault();
+    if (!walker.moving && !pendingKeys.length) {
+      stepToward(dir);
+      return;
+    }
+    if (ev.repeat) return;
+    // Keys take over from a tapped route: finish this step, then follow them.
+    if (onRoute) {
+      walker.stop();
+      onRoute = false;
+    }
+    if (pendingKeys.length < 8) pendingKeys.push(dir);
   };
   window.addEventListener("keydown", onKey);
 
@@ -406,6 +434,9 @@ export function startGame(
     clock += dt;
 
     walker.update(dt, (k) => board.walkable(k), arrive, onStep);
+    if (!walker.moving) onRoute = false;
+    const queued = !walker.moving && canPlay() ? pendingKeys.shift() : undefined;
+    if (queued) stepToward(queued);
     world.update(dt, clock, reduced);
     for (const g of world.rotors.values())
       g.rotation.y += (g.userData.target - g.rotation.y) * ease(9, dt);

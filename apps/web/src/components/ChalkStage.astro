@@ -256,6 +256,7 @@ const stars: [number, number, number][] = [
       <svg width="34" height="22" viewBox="0 0 34 22" aria-hidden="true"><path d="M2 10 C 12 12 22 11 31 11 M24 3 L32 11 L24 19" /></svg>
     </button>
   </div>
+  <a class="press-start" href="/play" data-press-start hidden>▸ press start</a>
 </div>
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -273,10 +274,14 @@ const stars: [number, number, number][] = [
     initCharacterSelect(root);
     // Replay the swap animation (photo hop, label rewrite) on every change.
     const board = root.querySelector<HTMLElement>("[data-board]");
+    // The gamer set gets a way into the game at /play.
+    const pressStart = root.querySelector<HTMLElement>("[data-press-start]");
     const swap = () => {
       root.classList.remove("swapped");
       void root.offsetWidth;
       root.classList.add("swapped");
+      const current = root.querySelector<HTMLElement>("[data-slide]:not([hidden])");
+      if (pressStart) pressStart.hidden = current?.dataset.name !== "gamer";
     };
     for (const b of root.querySelectorAll("[data-step]")) b.addEventListener("click", swap);
     root.addEventListener("keydown", (e) => {
@@ -606,7 +611,31 @@ const stars: [number, number, number][] = [
     transform: scale(0.9);
   }
 
+  .press-start {
+    margin-top: 2px;
+    color: var(--yellow);
+    font-size: 22px;
+    text-decoration: none;
+    text-shadow: var(--chalk-glow);
+    animation: blink-start 1.6s steps(1, end) infinite;
+  }
+  .press-start[hidden] {
+    display: none;
+  }
+  .press-start:hover {
+    animation: none;
+    text-decoration: underline wavy;
+  }
+  @keyframes blink-start {
+    50% {
+      opacity: 0.35;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
+    .press-start {
+      animation: none;
+    }
     .outline,
     .slide:not([hidden]) path[pathLength] {
       stroke-dashoffset: 0;

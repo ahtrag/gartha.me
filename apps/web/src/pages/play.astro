@@ -1,0 +1,516 @@
+---
+// "Save File": a short isometric walk through Gartha's story. The page itself
+// is just the cards around the game; the 3D engine (src/game) is only
+// downloaded when the visitor presses Start. Narration lives in
+// src/game/story.ts.
+import { ending, story, subtitle, title } from "../game/story";
+
+const description = `${title}: ${subtitle} Walk across four floating islands and solve a small puzzle on each.`;
+const lines = story.flatMap((b) => b.lines);
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>{title} · gartha.me</title>
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#0d0e12" />
+    <link rel="canonical" href={new URL("/play", Astro.site)} />
+    <meta property="og:title" content={`${title} · gartha.me`} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content={new URL("/og.png", Astro.site).href} />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600&family=Fraunces:ital,opsz,wght@0,9..144,500;1,9..144,400&display=swap"
+    />
+  </head>
+  <body>
+    <main class="play" data-play data-state="title">
+      <a class="back" href="/">← gartha.me</a>
+      <div class="stage" data-stage></div>
+
+      <div class="narration" data-narration aria-live="polite"></div>
+      <p class="hint" data-hint data-on="false" aria-live="polite"></p>
+
+      <div class="hud">
+        <button class="chip" type="button" data-reset hidden>Reset crate</button>
+        <button class="chip icon" type="button" data-mute aria-label="Mute sound" aria-pressed="false">
+          <svg class="on" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h3l4-3v10l-4-3H2z" /><path d="M11.5 5.5a3.5 3.5 0 0 1 0 5M13.5 3.5a6.5 6.5 0 0 1 0 9" /></svg>
+          <svg class="off" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6h3l4-3v10l-4-3H2z" /><path d="M11 6l4 4M15 6l-4 4" /></svg>
+        </button>
+        <button class="chip icon" type="button" data-pause-btn aria-label="Pause">
+          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M4 2v10M10 2v10" /></svg>
+        </button>
+      </div>
+
+      <section class="card dark" data-card="title">
+        <p class="kicker">a short game by Gartha</p>
+        <h1>{title}</h1>
+        <p class="lede">{subtitle}</p>
+        <button class="btn primary" type="button" data-start>
+          <span data-start-label>Start the walk</span>
+        </button>
+        <p class="controls">Tap or click where to walk. Arrow keys or WASD work too. Esc pauses.<br />Best with sound on. It takes a few minutes.</p>
+        <p class="err" data-error hidden></p>
+      </section>
+
+      <section class="card" data-card="pause" hidden>
+        <h2>Paused</h2>
+        <div class="row">
+          <button class="btn primary" type="button" data-resume>Resume</button>
+          <button class="btn" type="button" data-restart>Start over</button>
+          <a class="btn" href="/">Leave</a>
+        </div>
+      </section>
+
+      <section class="card" data-card="end" hidden>
+        <h2>{ending.heading}</h2>
+        <p class="lede">{ending.body}</p>
+        <div class="row">
+          <a class="btn primary" href="/about">About me</a>
+          <a class="btn" href="/projects">Projects</a>
+          <button class="btn" type="button" data-restart>Walk again</button>
+        </div>
+      </section>
+
+      <section class="card read" data-card="fallback" hidden>
+        <h2>{title}</h2>
+        <p class="lede">Your browser can't show the 3D walk, so here is the story to read instead.</p>
+        <ol>{lines.map((l) => <li>{l}</li>)}</ol>
+        <p class="lede">{ending.body}</p>
+        <div class="row">
+          <a class="btn primary" href="/about">About me</a>
+          <a class="btn" href="/">Home</a>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      import type { Game } from "../game/game";
+
+      const root = document.querySelector<HTMLElement>("[data-play]");
+      if (root) {
+        const $ = <T extends Element>(s: string) => root.querySelector<T>(s) as T;
+        const cards = root.querySelectorAll<HTMLElement>("[data-card]");
+        const stage = $<HTMLElement>("[data-stage]");
+        const startBtn = $<HTMLButtonElement>("[data-start]");
+        const startLabel = $<HTMLElement>("[data-start-label]");
+        const error = $<HTMLElement>("[data-error]");
+        const pauseBtn = $<HTMLButtonElement>("[data-pause-btn]");
+        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const muteBtn = $<HTMLButtonElement>("[data-mute]");
+        let muted = false;
+        try {
+          muted = localStorage.getItem("save-file-muted") === "1";
+        } catch {}
+        const showMute = () => {
+          muteBtn.setAttribute("aria-pressed", String(muted));
+          muteBtn.setAttribute("aria-label", muted ? "Turn sound on" : "Mute sound");
+        };
+        showMute();
+        muteBtn.addEventListener("click", () => {
+          muted = !muted;
+          showMute();
+          game?.setMuted(muted);
+          try {
+            localStorage.setItem("save-file-muted", muted ? "1" : "0");
+          } catch {}
+        });
+        let game: Game | null = null;
+        let mod: typeof import("../game/game") | null = null;
+
+        const show = (state: "title" | "playing" | "pause" | "end" | "fallback") => {
+          root.dataset.state = state;
+          for (const c of cards) c.hidden = c.dataset.card !== state;
+          const card = root.querySelector<HTMLElement>(`[data-card="${state}"]`);
+          card?.querySelector<HTMLElement>("button, a")?.focus({ preventScroll: true });
+        };
+
+        const hasWebGL = () => {
+          try {
+            const c = document.createElement("canvas");
+            return !!(c.getContext("webgl2") ?? c.getContext("webgl"));
+          } catch {
+            return false;
+          }
+        };
+
+        const launch = async () => {
+          if (!hasWebGL()) return show("fallback");
+          startBtn.disabled = true;
+          startLabel.textContent = "Loading…";
+          try {
+            mod ??= await import("../game/game");
+          } catch {
+            startBtn.disabled = false;
+            startLabel.textContent = "Start the walk";
+            error.textContent = "The game didn't load. Check your connection and try again.";
+            error.hidden = false;
+            return;
+          }
+          game?.destroy();
+          game = mod.startGame(
+            stage,
+            {
+              narration: $("[data-narration]"),
+              hint: $("[data-hint]"),
+              reset: $("[data-reset]"),
+              onEnd: () => show("end"),
+            },
+            { reduced, muted },
+          );
+          show("playing");
+          stage.querySelector("canvas")?.focus();
+        };
+
+        const pause = () => {
+          if (root.dataset.state !== "playing" || !game) return;
+          game.pause();
+          show("pause");
+        };
+        const resume = () => {
+          if (root.dataset.state !== "pause" || !game) return;
+          show("playing");
+          game.resume();
+        };
+
+        startBtn.addEventListener("click", launch);
+        pauseBtn.addEventListener("click", pause);
+        $("[data-resume]").addEventListener("click", resume);
+        for (const b of root.querySelectorAll("[data-restart]")) b.addEventListener("click", launch);
+        window.addEventListener("keydown", (e) => {
+          if (e.key !== "Escape") return;
+          if (root.dataset.state === "playing") pause();
+          else if (root.dataset.state === "pause") resume();
+        });
+        document.addEventListener("visibilitychange", () => {
+          if (document.hidden) pause();
+        });
+      }
+    </script>
+
+    <style is:global>
+      :root {
+        --ink: #2b2d42;
+        --ink-2: #5a5d73;
+        --cream: #f6eedf;
+        --navy: #3d5a80;
+        --coral: #e07a5f;
+        color-scheme: light;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #0d0e12;
+        color: var(--ink);
+        font-family: "DM Sans", system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+    </style>
+
+    <style>
+      .play {
+        position: fixed;
+        inset: 0;
+      }
+      .stage {
+        position: absolute;
+        inset: 0;
+      }
+      .stage :global(canvas) {
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+        outline: none;
+      }
+      .back {
+        position: absolute;
+        top: max(16px, env(safe-area-inset-top));
+        left: 16px;
+        z-index: 3;
+        padding: 8px 12px;
+        border-radius: 999px;
+        color: var(--ink-2);
+        font-size: 14px;
+        text-decoration: none;
+        transition: background 0.2s, color 0.2s;
+      }
+      .back:hover {
+        background: rgb(255 255 255 / 0.6);
+        color: var(--ink);
+      }
+
+      .narration {
+        position: absolute;
+        top: max(64px, calc(env(safe-area-inset-top) + 48px));
+        left: 16px;
+        right: 16px;
+        z-index: 2;
+        display: flex;
+        justify-content: center;
+        pointer-events: none;
+      }
+      .narration :global(.line) {
+        max-width: 34ch;
+        color: var(--ink);
+        margin: 0;
+        font-family: "Fraunces", Georgia, serif;
+        font-style: italic;
+        font-size: clamp(20px, 2.6vw, 28px);
+        line-height: 1.35;
+        text-align: center;
+        text-wrap: balance;
+        opacity: 0;
+        filter: blur(6px);
+        transform: translateY(6px);
+        transition: opacity 0.9s ease, filter 0.9s ease, transform 0.9s ease, color 1.5s ease;
+      }
+      .narration[data-dark="true"] :global(.line) {
+        color: #f3ead9;
+      }
+      .narration :global(.line.in) {
+        opacity: 1;
+        filter: blur(0);
+        transform: none;
+      }
+      .narration :global(.line.out) {
+        opacity: 0;
+        filter: blur(4px);
+        transform: translateY(-4px);
+      }
+
+      .hint {
+        position: absolute;
+        bottom: max(24px, calc(env(safe-area-inset-bottom) + 16px));
+        left: 50%;
+        z-index: 2;
+        max-width: calc(100% - 32px);
+        margin: 0;
+        padding: 10px 16px;
+        border-radius: 999px;
+        background: rgb(255 255 255 / 0.72);
+        backdrop-filter: blur(8px);
+        box-shadow: 0 6px 24px -12px rgb(43 45 66 / 0.4);
+        color: var(--ink-2);
+        font-size: 15px;
+        text-align: center;
+        transform: translateX(-50%);
+        transition: opacity 0.4s ease;
+        pointer-events: none;
+      }
+      .hint[data-on="false"] {
+        opacity: 0;
+      }
+      .hint:global(.nudge) {
+        animation: nudge 0.4s ease;
+      }
+      @keyframes nudge {
+        25% {
+          transform: translateX(calc(-50% - 6px));
+        }
+        75% {
+          transform: translateX(calc(-50% + 6px));
+        }
+      }
+
+      .hud {
+        position: absolute;
+        top: max(16px, env(safe-area-inset-top));
+        right: 16px;
+        z-index: 3;
+        display: flex;
+        gap: 8px;
+      }
+      .play:not([data-state="playing"]) .hud,
+      .play:not([data-state="playing"]) .hint {
+        visibility: hidden;
+      }
+      .chip {
+        min-height: 40px;
+        padding: 0 14px;
+        border: 0;
+        border-radius: 999px;
+        background: rgb(255 255 255 / 0.72);
+        backdrop-filter: blur(8px);
+        color: var(--ink);
+        font: 500 14px "DM Sans", system-ui, sans-serif;
+        cursor: pointer;
+        box-shadow: 0 6px 24px -12px rgb(43 45 66 / 0.4);
+      }
+      .chip.icon {
+        display: grid;
+        place-items: center;
+        width: 40px;
+        padding: 0;
+      }
+      .chip[aria-pressed="true"] .on,
+      .chip[aria-pressed="false"] .off {
+        display: none;
+      }
+      .chip svg {
+        fill: none;
+        stroke-linejoin: round;
+        stroke: currentColor;
+        stroke-width: 2.2;
+        stroke-linecap: round;
+      }
+      .chip:hover {
+        background: #fff;
+      }
+
+      .card {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        z-index: 4;
+        width: min(440px, calc(100% - 32px));
+        max-height: calc(100% - 96px);
+        overflow: auto;
+        box-sizing: border-box;
+        padding: 32px 28px;
+        border-radius: 24px;
+        background: rgb(255 255 255 / 0.82);
+        backdrop-filter: blur(14px);
+        box-shadow: 0 24px 64px -28px rgb(43 45 66 / 0.45);
+        text-align: center;
+        transform: translate(-50%, -50%);
+        animation: rise 0.6s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+      }
+      .card[hidden] {
+        display: none;
+      }
+      @keyframes rise {
+        from {
+          opacity: 0;
+          filter: blur(6px);
+          transform: translate(-50%, calc(-50% + 12px));
+        }
+      }
+      .card.dark {
+        background: transparent;
+        box-shadow: none;
+        backdrop-filter: none;
+        color: #f3ead9;
+      }
+      .card.dark .lede,
+      .card.dark .controls {
+        color: #a9a49a;
+      }
+      .card.dark .btn.primary {
+        border-color: #f3ead9;
+        background: #f3ead9;
+        color: #0d0e12;
+      }
+      .play[data-state="title"] .back,
+      .play:has(.narration[data-dark="true"]) .back {
+        color: #a9a49a;
+      }
+      .kicker {
+        margin: 0 0 8px;
+        color: var(--coral);
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+      h1,
+      h2 {
+        margin: 0 0 10px;
+        font-family: "Fraunces", Georgia, serif;
+        font-weight: 500;
+        line-height: 1.1;
+      }
+      h1 {
+        font-size: clamp(40px, 8vw, 56px);
+      }
+      h2 {
+        font-size: 30px;
+      }
+      .lede {
+        margin: 0 0 22px;
+        color: var(--ink-2);
+        font-size: 17px;
+        line-height: 1.5;
+        text-wrap: pretty;
+      }
+      .controls {
+        margin: 18px 0 0;
+        color: var(--ink-2);
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .err {
+        margin: 12px 0 0;
+        color: #b4472f;
+        font-size: 14px;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 10px;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 46px;
+        padding: 0 22px;
+        border: 1px solid rgb(43 45 66 / 0.14);
+        border-radius: 999px;
+        background: #fff;
+        color: var(--ink);
+        font: 500 16px "DM Sans", system-ui, sans-serif;
+        text-decoration: none;
+        cursor: pointer;
+        transition: transform 0.15s ease, background 0.2s ease;
+      }
+      .btn:hover {
+        transform: translateY(-1px);
+      }
+      .btn:active {
+        transform: scale(0.97);
+      }
+      .btn.primary {
+        border-color: var(--navy);
+        background: var(--navy);
+        color: #fff;
+      }
+      .btn:disabled {
+        opacity: 0.7;
+        cursor: progress;
+      }
+      .read {
+        text-align: left;
+      }
+      .read ol {
+        margin: 0 0 20px;
+        padding-left: 20px;
+        color: var(--ink);
+        font-family: "Fraunces", Georgia, serif;
+        font-size: 17px;
+        line-height: 1.6;
+      }
+      .read .row {
+        justify-content: flex-start;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .card,
+        .narration :global(.line) {
+          animation: none;
+          transition: none;
+        }
+      }
+    </style>
+  </body>
+</html>
